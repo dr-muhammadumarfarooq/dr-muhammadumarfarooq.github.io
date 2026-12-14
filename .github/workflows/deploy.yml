@@ -60,9 +60,16 @@ on:
       - "!INSTALL.md"
       - "!README.md"
   workflow_dispatch:
+  repository_dispatch:
+    types: [citations-updated]
 
 permissions:
   contents: write
+
+# Serialize deployment of a bibliography push and its citation refresh.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   deploy:

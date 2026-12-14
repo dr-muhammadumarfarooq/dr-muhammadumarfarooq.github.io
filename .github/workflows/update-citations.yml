@@ -2,9 +2,10 @@ name: Update Google Scholar Citations
 
 on:
   schedule:
-    - cron: "0 0 * * 1" # Monday
-    - cron: "0 0 * * 3" # Wednesday
-    - cron: "0 0 * * 5" # Friday
+    - cron: "17 0 * * 1,3,5" # Monday, Wednesday and Friday (UTC)
+  push:
+    branches: [main]
+    paths: ["_bibliography/papers.bib"]
   workflow_dispatch:
     inputs:
       force:
@@ -21,9 +22,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      # See CUSTOMIZE.md for details on how to set up PAT for triggering subsequent workflows
-      #        with:
-      #          token: ${{ secrets.PAT }}
 
       - name: Set up Python
         uses: actions/setup-python@v4
@@ -107,10 +105,15 @@ jobs:
           echo "🔧 Git configured."
 
       - name: Commit and push if changed
+        if: steps.before.outputs.sha_before != steps.after.outputs.sha_after
         run: |
           git add _data/citations.yml
-          git diff --staged --quiet || (
-            echo "📤 Committing and pushing changes..."
-            git commit -m "Update Google Scholar citations"
-            git push
-          )
+          git commit -m "chore: Update Google Scholar citations"
+          git push
+
+      # A push made with GITHUB_TOKEN does not trigger the push workflow.
+      - name: Deploy updated citation counts
+        if: github.ref_name == github.event.repository.default_branch && steps.before.outputs.sha_before != steps.after.outputs.sha_after
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=citations-updated

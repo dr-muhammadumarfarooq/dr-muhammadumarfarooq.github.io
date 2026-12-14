@@ -81,34 +81,27 @@ def get_scholar_citations(force: bool = False) -> None:
         )
         sys.exit(1)
 
-    if "publications" not in author_data:
-        print(f"No publications found in author data for user ID '{SCHOLAR_USER_ID}'.")
-        sys.exit(1)
+    if not author_data.get("publications"):
+        sys.exit("No publications returned by Google Scholar. Keeping the saved counts.")
 
     for pub in author_data["publications"]:
-        try:
-            pub_id = pub.get("pub_id") or pub.get("author_pub_id")
-            if not pub_id:
-                print(
-                    f"Warning: No ID found for publication: {pub.get('bib', {}).get('title', 'Unknown')}. This publication will be skipped."
-                )
-                continue
+        pub_id = pub.get("author_pub_id") or pub.get("pub_id")
+        citations = pub.get("num_citations")
+        if not pub_id or type(citations) is not int or citations < 0:
+            sys.exit("Incomplete Google Scholar record. Keeping the saved counts.")
 
-            title = pub.get("bib", {}).get("title", "Unknown Title")
-            year = pub.get("bib", {}).get("pub_year", "Unknown Year")
-            citations = pub.get("num_citations", 0)
+        bib = pub.get("bib", {})
+        citation_data["papers"][pub_id] = {
+            "title": bib.get("title", "Unknown Title"),
+            "year": bib.get("pub_year", "Unknown Year"),
+            "citations": citations,
+        }
 
-            print(f"Found: {title} ({year}) - Citations: {citations}")
-
-            citation_data["papers"][pub_id] = {
-                "title": title,
-                "year": year,
-                "citations": citations,
-            }
-        except Exception as e:
-            print(
-                f"Error processing publication '{pub.get('bib', {}).get('title', 'Unknown')}': {e}. This publication will be skipped."
-            )
+    # A partial response must not silently remove previously tracked papers.
+    previous = (existing_data or {}).get("papers", {})
+    missing = previous.keys() - citation_data["papers"].keys()
+    if missing:
+        sys.exit(f"Missing Scholar records: {sorted(missing)}. Keeping the saved counts.")
 
     # Compare new data with existing data
     if existing_data and existing_data.get("papers") == citation_data["papers"]:

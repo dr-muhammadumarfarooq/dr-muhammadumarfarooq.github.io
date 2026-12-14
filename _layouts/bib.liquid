@@ -195,6 +195,12 @@
     {% if entry.location %}
       {% capture entrytype %}{{ entrytype }}{{ ", " }}{{ entry.location }}{% endcapture %}
     {% endif -%}
+    {% if entry.journal and entry.volume %}
+      {% capture entrytype %}{{ entrytype }}, {{ entry.volume }}{% if entry.number %}({{ entry.number }}){% endif %}{% endcapture %}
+      {% if entry.pages %}
+        {% capture entrytype %}{{ entrytype }}:{{ entry.pages | replace: '--', '–' }}{% endcapture %}
+      {% endif %}
+    {% endif %}
     {% if entry.additional_info %}
       {% capture entrytype %}{{ entrytype }}{{ entry.additional_info | markdownify | remove: '<p>' | remove: '</p>' }}{% endcapture %}
     {% endif %}
@@ -343,33 +349,21 @@
             ></span>
           {% endif %}
           {% if site.enable_publication_badges.google_scholar and entry_has_google_scholar_badge %}
+            {% assign scholar_id = site.data.socials.scholar_userid %}
+            {% assign scholar_id_key = scholar_id | append: ':' | append: entry.google_scholar_id %}
+            {% assign paper = site.data.citations.papers[scholar_id_key] | default: site.data.citations.papers[entry.google_scholar_id] %}
             <a
-              href="https://scholar.google.com/citations?view_op=view_citation&hl=en&user={{ site.data.socials.scholar_userid }}&citation_for_view={{ site.data.socials.scholar_userid }}:{{ entry.google_scholar_id }}"
-              aria-label="Google Scholar link"
+              href="https://scholar.google.com/citations?view_op=view_citation&hl=en&user={{ scholar_id }}&citation_for_view={{ scholar_id }}:{{ entry.google_scholar_id }}"
               role="button"
             >
-              {% assign citation_count = 0 %}
-              {% assign scholar_id_key = site.scholar_userid | append: ':' | append: entry.google_scholar_id %}
-              {% assign publication_key = entry.google_scholar_id %}
-
-              {% if site.data.citations.papers[scholar_id_key] %}
-                {% assign citation_count = site.data.citations.papers[scholar_id_key].citations %}
-              {% elsif site.data.citations.papers[publication_key] %}
-                {% assign citation_count = site.data.citations.papers[publication_key].citations %}
+              {% if paper.citations %}
+                <img
+                  src="https://img.shields.io/badge/scholar-{{ paper.citations }}-4285F4?logo=googlescholar&amp;labelColor=beige"
+                  alt="{{ paper.citations }} Google Scholar citations"
+                >
               {% else %}
-                {% for paper in site.data.citations.papers %}
-                  {% assign paper_key = paper[0] %}
-                  {% if paper_key contains entry.google_scholar_id %}
-                    {% assign citation_count = paper[1].citations %}
-                    {% break %}
-                  {% endif %}
-                {% endfor %}
+                <span class="badge badge-secondary" aria-label="Google Scholar citation count unavailable">Scholar N/A</span>
               {% endif %}
-
-              <img
-                src="https://img.shields.io/badge/scholar-{{ citation_count }}-4285F4?logo=googlescholar&labelColor=beige"
-                alt="{{ citation_count }} Google Scholar citations"
-              >
             </a>
           {% endif %}
           {% if site.enable_publication_badges.inspirehep and entry_has_inspirehep_badge %}

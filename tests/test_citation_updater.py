@@ -100,7 +100,7 @@ class CitationUpdaterTests(unittest.TestCase):
                 output = data / "citations.yml"
                 output.write_text(yaml.safe_dump({
                     "metadata": {"last_updated": datetime.now().strftime("%Y-%m-%d")},
-                    "papers": {},
+                    "papers": {"offline-test:abc": {"citations": 7}},
                 }))
                 before = output.read_bytes()
                 module = runpy.run_path(str(ROOT / "bin/update_scholar_citations.py"))
@@ -110,15 +110,35 @@ class CitationUpdaterTests(unittest.TestCase):
                 ) as fill:
                     module["get_scholar_citations"]()
                     search.assert_not_called()
-                    module["get_scholar_citations"](force=True)
+                    with self.assertRaises(SystemExit):
+                        module["get_scholar_citations"](force=True)
                     search.assert_called_once_with("offline-test")
                     fill.assert_called_once_with(search.return_value)
                     self.assertEqual(output.read_bytes(), before)
+                    record = {"author_pub_id": "offline-test:abc", "num_citations": 0}
+                    for invalid in (
+                        {"author_pub_id": "offline-test:abc"},
+                        {"num_citations": 3},
+                        {**record, "num_citations": -1},
+                        {**record, "author_pub_id": "offline-test:other"},
+                    ):
+                        with self.subTest(invalid=invalid):
+                            fill.return_value = {"publications": [invalid]}
+                            with self.assertRaises(SystemExit):
+                                module["get_scholar_citations"](force=True)
+                            self.assertEqual(output.read_bytes(), before)
+
                     search.side_effect = RuntimeError("Scholar unavailable")
                     with self.assertRaises(SystemExit) as error:
                         module["get_scholar_citations"](force=True)
                     self.assertEqual(error.exception.code, 1)
                     self.assertEqual(output.read_bytes(), before)
+
+                    search.side_effect = None
+                    fill.return_value = {"publications": [record]}
+                    module["get_scholar_citations"](force=True)
+                    saved = yaml.safe_load(output.read_text())
+                    self.assertEqual(saved["papers"]["offline-test:abc"]["citations"], 0)
             finally:
                 os.chdir(previous_directory)
 

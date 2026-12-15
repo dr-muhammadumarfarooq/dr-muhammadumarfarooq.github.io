@@ -1,6 +1,8 @@
 """Offline checks: run with python -m unittest discover -s tests -v."""
 
 import os
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import runpy
 import subprocess
@@ -9,7 +11,9 @@ import tempfile
 import unittest
 from datetime import datetime
 from unittest import mock
+from zoneinfo import ZoneInfo
 
+import requests
 import yaml
 
 
@@ -17,8 +21,42 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CitationUpdaterTests(unittest.TestCase):
+    def setUp(self):
+        self.updater = runpy.run_path(str(ROOT / "bin/update_scholar_citations.py"))
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.temp.name)
+        self.today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+        Path("_data").mkdir()
+        Path("_data/socials.yml").write_text("scholar_userid: profile\n")
+        Path("_bibliography").mkdir()
+        Path("_bibliography/papers.bib").write_text("@article{test, doi={10.1000/ABC}}")
+        self.snapshot = Path("_data/citations.yml")
+        self.crossref = Path("_data/crossref_citations.yml")
+        self.original = {"metadata": {"last_updated": "2025-01-01"}, "papers": {"profile:abc": {"citations": 7}}}
+        self.snapshot.write_text(yaml.safe_dump(self.original))
+        self.before = self.snapshot.read_bytes()
+        self.refresh = self.updater["refresh"]
+        self.profile = (
+            '<table><tr class="gsc_a_tr"><td><a class="gsc_a_at" '
+            'href="/citations?hl=en&amp;citation_for_view=profile%3Aabc">My paper</a></td>'
+            '<td><a class="gsc_a_ac">1,234</a></td><td class="gsc_a_y">2024</td></tr></table>'
+        )
+        # Do not publish simulated rate limit warnings as Actions annotations.
+        self.enterContext(redirect_stdout(StringIO()))
+        self.network = mock.patch("requests.get")
+        self.get = self.network.start()
+        self.addCleanup(self.network.stop)
+        self.get.return_value.status_code = 200
+        self.get.return_value.content = self.profile.encode()
+        self.summary = Path("summary").absolute()
+        env = mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary)})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_updater_imports_with_installed_dependencies(self):
-        # Execute real imports and configuration loading, but not the main block,
+        # Execute real imports without running the main block,
         # so this catches dependency API breakage without contacting Scholar.
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory) / "_data"
@@ -62,7 +100,7 @@ class CitationUpdaterTests(unittest.TestCase):
                 command = directory / "timeout"
                 command.write_text(
                     "#!/bin/bash\n"
-                    'expected="90 python bin/update_scholar_citations.py"\n'
+                    'expected="90 python -u bin/update_scholar_citations.py --crossref-fallback"\n'
                     '[[ "$FORCE_UPDATE" == "true" ]] && expected+=" --force"\n'
                     '[[ "$*" == "$expected" ]] || exit 99\n'
                     'exit "$TEST_EXIT_STATUS"\n'
@@ -84,63 +122,77 @@ class CitationUpdaterTests(unittest.TestCase):
                     timeout=10,
                 )
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
-                expected = "succeeded" if status == 0 else f"failed with exit code {status}"
-                self.assertIn(expected, summary.read_text())
                 if status:
-                    self.assertNotIn("succeeded", summary.read_text())
+                    self.assertIn(f"failed with exit code {status}", summary.read_text())
 
-    def test_force_bypasses_same_day_cache_and_preserves_data_on_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            previous_directory = Path.cwd()
-            try:
-                os.chdir(directory)
-                data = Path("_data")
-                data.mkdir()
-                (data / "socials.yml").write_text("scholar_userid: offline-test\n")
-                output = data / "citations.yml"
-                output.write_text(yaml.safe_dump({
-                    "metadata": {"last_updated": datetime.now().strftime("%Y-%m-%d")},
-                    "papers": {"offline-test:abc": {"citations": 7}},
-                }))
-                before = output.read_bytes()
-                module = runpy.run_path(str(ROOT / "bin/update_scholar_citations.py"))
-                scholarly = module["scholarly"]
-                with mock.patch.object(scholarly, "search_author_id") as search, mock.patch.object(
-                    scholarly, "fill", return_value={"publications": []}
-                ) as fill:
-                    module["get_scholar_citations"]()
-                    search.assert_not_called()
-                    with self.assertRaises(SystemExit):
-                        module["get_scholar_citations"](force=True)
-                    search.assert_called_once_with("offline-test")
-                    fill.assert_called_once_with(search.return_value)
-                    self.assertEqual(output.read_bytes(), before)
-                    record = {"author_pub_id": "offline-test:abc", "num_citations": 0}
-                    for invalid in (
-                        {"author_pub_id": "offline-test:abc"},
-                        {"num_citations": 3},
-                        {**record, "num_citations": -1},
-                        {**record, "author_pub_id": "offline-test:other"},
-                    ):
-                        with self.subTest(invalid=invalid):
-                            fill.return_value = {"publications": [invalid]}
-                            with self.assertRaises(SystemExit):
-                                module["get_scholar_citations"](force=True)
-                            self.assertEqual(output.read_bytes(), before)
+    def test_one_request_cache_force_and_zero(self):
+        self.refresh()
+        self.get.assert_called_once()
+        self.assertFalse(self.get.call_args.kwargs["allow_redirects"])
+        self.assertIn("timeout", self.get.call_args.kwargs)
+        self.assertEqual(yaml.safe_load(self.snapshot.read_text())["papers"]["profile:abc"]["citations"], 1234)
+        self.refresh()
+        self.get.assert_called_once()
+        self.get.return_value.content = self.profile.replace("1,234", "").encode()
+        self.refresh(force=True)
+        self.assertEqual(self.get.call_count, 2)
+        self.assertEqual(yaml.safe_load(self.snapshot.read_text())["papers"]["profile:abc"]["citations"], 0)
 
-                    search.side_effect = RuntimeError("Scholar unavailable")
-                    with self.assertRaises(SystemExit) as error:
-                        module["get_scholar_citations"](force=True)
-                    self.assertEqual(error.exception.code, 1)
-                    self.assertEqual(output.read_bytes(), before)
+    def test_reverification_updates_date_without_changing_count(self):
+        self.get.return_value.content = self.profile.replace("1,234", "7").encode()
+        self.refresh()
+        result = yaml.safe_load(self.snapshot.read_text())
+        self.assertEqual(result["metadata"]["last_updated"], self.today)
+        self.assertEqual(result["papers"]["profile:abc"]["citations"], 7)
 
-                    search.side_effect = None
-                    fill.return_value = {"publications": [record]}
-                    module["get_scholar_citations"](force=True)
-                    saved = yaml.safe_load(output.read_text())
-                    self.assertEqual(saved["papers"]["offline-test:abc"]["citations"], 0)
-            finally:
-                os.chdir(previous_directory)
+    def test_invalid_or_incomplete_response_preserves_snapshot(self):
+        for content in (
+            "unusual traffic",
+            self.profile.replace("gsc_a_ac", "missing"),
+            self.profile.replace("1,234", "-1"),
+            self.profile.replace("profile%", "other%"),
+            self.profile.replace("abc", "other"),
+            self.profile * 2,
+            self.profile + '<button id="gsc_bpf_more">Show more</button>',
+        ):
+            with self.subTest(content=content):
+                self.get.return_value.content = content.encode()
+                with self.assertRaises(ValueError):
+                    self.refresh()
+                self.assertEqual(self.before, self.snapshot.read_bytes())
+
+    def test_saved_profile_offline(self):
+        page = Path("profile.html")
+        page.write_text(self.profile)
+        self.refresh(scholar_html=page, as_of="2025-02-02")
+        self.get.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.refresh(scholar_html=page, as_of="2025-02-01")
+        self.assertEqual(yaml.safe_load(self.snapshot.read_text())["metadata"]["last_updated"], "2025-02-02")
+
+    def test_blocked_profile_separate_fallback(self):
+        for status in (302, 403, 429):
+            with self.subTest(status=status):
+                api = mock.Mock()
+                api.json.return_value = {"message": {"items": [{"DOI": "10.1000/ABC", "is-referenced-by-count": 0}]}}
+                self.get.side_effect = [mock.Mock(status_code=status), api]
+                self.refresh(fallback=True)
+                self.assertIn(f"HTTP {status}", self.summary.read_text())
+                self.assertEqual(self.before, self.snapshot.read_bytes())
+                self.assertEqual(yaml.safe_load(self.crossref.read_text())["papers"], {"10.1000/abc": 0})
+
+    def test_both_sources_unavailable_is_a_failure(self):
+        self.crossref.write_text("metadata: {}\npapers: {}\n")
+        saved = self.crossref.read_bytes()
+        for items in ([], [{"DOI": "10.1000/other", "is-referenced-by-count": 10}],
+                      [{"DOI": "10.1000/ABC", "is-referenced-by-count": None}]):
+            api = mock.Mock()
+            api.json.return_value = {"message": {"items": items}}
+            self.get.side_effect = [requests.Timeout(), api]
+            with self.assertRaises(ValueError):
+                self.refresh(fallback=True)
+            self.assertEqual(self.snapshot.read_bytes(), self.before)
+            self.assertEqual(self.crossref.read_bytes(), saved)
 
 
 if __name__ == "__main__":

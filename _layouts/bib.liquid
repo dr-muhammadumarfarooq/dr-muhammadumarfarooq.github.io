@@ -311,7 +311,18 @@
       {% if entry.inspirehep_id %}
         {% assign entry_has_inspirehep_badge = true %}
       {% endif %}
-      {% if entry_has_altmetric_badge or entry_has_dimensions_badge or entry_has_google_scholar_badge or entry_has_inspirehep_badge %}
+      {% assign crossref_count = null %}
+      {% assign crossref_date = site.data.crossref_citations.metadata.last_updated %}
+      {% if entry.doi and crossref_date and crossref_date > site.data.citations.metadata.last_updated %}
+        {% assign doi_key = entry.doi | downcase %}
+        {% assign crossref_count = site.data.crossref_citations.papers[doi_key] %}
+      {% endif %}
+      {% if crossref_count
+        or entry_has_altmetric_badge
+        or entry_has_dimensions_badge
+        or entry_has_google_scholar_badge
+        or entry_has_inspirehep_badge
+      %}
         <div class="badges">
           {% if site.enable_publication_badges.altmetric and entry_has_altmetric_badge %}
             <span
@@ -364,6 +375,14 @@
               {% else %}
                 <span class="badge badge-secondary" aria-label="Google Scholar citation count unavailable">Scholar N/A</span>
               {% endif %}
+            </a>
+          {% endif %}
+          {% if crossref_count %}
+            <a href="https://api.crossref.org/works/{{ entry.doi }}" aria-label="{{ crossref_count }} Crossref citations">
+              <img
+                src="https://img.shields.io/badge/Crossref-{{ crossref_count }}-116A65"
+                alt="{{ crossref_count }} Crossref citations"
+              >
             </a>
           {% endif %}
           {% if site.enable_publication_badges.inspirehep and entry_has_inspirehep_badge %}

@@ -240,7 +240,8 @@
   color: var(--global-theme-color);
 }
 
-// Highlight the NeurIPS travel grant without changing other publication links.
+// Highlight project and travel awards without changing other publication links.
+#farooq2026carina .links a.award.btn,
 #farooq2026learningtransfer .links a.award.btn {
   display: inline-flex;
   align-items: center;

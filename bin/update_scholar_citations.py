@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Refresh Scholar from a public profile or a locally saved profile page.
+"""Refresh Google Scholar counts from the configured profile.
+
+If SCHOLAR_SERPAPI_KEY is set, use SerpApi's Google Scholar Author API to
+retrieve the original profile HTML. Otherwise, request the public page directly.
+Both sources and local imports pass through the same profile and ID checks.
 
 If automated access is unavailable, open the public profile, show all papers,
 save the HTML outside the repository, then run
@@ -25,6 +29,7 @@ from bs4 import BeautifulSoup
 SCHOLAR = Path("_data/citations.yml")
 CROSSREF = Path("_data/crossref_citations.yml")
 PROFILE = "https://scholar.google.com/citations"
+SERPAPI = "https://serpapi.com/search"
 WORKS = "https://api.crossref.org/works"
 
 
@@ -86,12 +91,39 @@ def parse_profile(html, user):
     return papers
 
 
+def fetch_author_html(user, key):
+    # Raw HTML preserves the difference between an empty citation link (0)
+    # and a missing field. Never forward the API key to a redirect target.
+    try:
+        response = requests.get(
+            SERPAPI,
+            params={
+                "engine": "google_scholar_author",
+                "author_id": user,
+                "num": 100,
+                "hl": "en",
+                "output": "html",
+                "api_key": key,
+            },
+            timeout=(5, 35),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        # requests exceptions can contain the full URL, including the key.
+        raise ValueError("SerpApi request failed or timed out") from None
+    if response.status_code != 200:
+        raise ValueError(f"SerpApi returned HTTP {response.status_code}")
+    return response.content
+
+
 def fetch_profile(user):
     # One public page contains up to 100 papers. Do not follow challenge redirects.
     response = requests.get(
         PROFILE, params={"user": user, "hl": "en", "pagesize": 100},
         timeout=(5, 15), allow_redirects=False,
     )
+    if response.status_code == 429 or "/sorry/" in response.headers.get("Location", ""):
+        raise ValueError(f"Google Scholar rate-limited the profile request (HTTP {response.status_code})")
     if response.status_code != 200:
         raise ValueError(f"Scholar returned HTTP {response.status_code}")
     return response.content
@@ -140,9 +172,19 @@ def refresh(force=False, fallback=False, scholar_html=None, as_of=None):
         report(f"Scholar already checked on {today}.")
         return
 
-    print("Reading Google Scholar publication list...", flush=True)
+    key = os.getenv("SCHOLAR_SERPAPI_KEY", "").strip()
     try:
-        html = scholar_html.read_bytes() if scholar_html else fetch_profile(user)
+        if scholar_html:
+            source = "saved profile"
+            html = scholar_html.read_bytes()
+        elif key:
+            source = "SerpApi Google Scholar Author API"
+            print(f"Reading {source}...", flush=True)
+            html = fetch_author_html(user, key)
+        else:
+            source = "public Google Scholar profile"
+            print(f"Reading {source}...", flush=True)
+            html = fetch_profile(user)
         papers = parse_profile(html, user)
         missing = previous.get("papers", {}).keys() - papers.keys()
         if missing:
@@ -150,14 +192,16 @@ def refresh(force=False, fallback=False, scholar_html=None, as_of=None):
     except (requests.RequestException, ValueError) as exc:
         if not fallback or scholar_html:
             raise
-        report(f"Scholar unavailable ({exc}). Keeping Scholar data from {last or 'no previous snapshot'}.", warning=True)
+        report(f"Scholar refresh failed via {source} ({exc}). Last Scholar snapshot: {last or 'none'}.", warning=True)
+        if not key:
+            report("To enable the Scholar API, configure SCHOLAR_SERPAPI_KEY in Actions secrets and run the workflow with require_scholar enabled.")
         crossref = fetch_crossref()
         save_snapshot(CROSSREF, crossref, today)
         report(f"Verified separate Crossref counts for {len(crossref)} DOIs on {today}.")
         return
 
     save_snapshot(SCHOLAR, papers, day)
-    report(f"Verified Google Scholar counts for {len(papers)} papers on {day}.")
+    report(f"Verified Google Scholar counts for {len(papers)} papers on {day} via {source}.")
 
 
 def main():

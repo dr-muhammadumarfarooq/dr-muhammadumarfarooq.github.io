@@ -49,9 +49,10 @@ class CitationUpdaterTests(unittest.TestCase):
         self.get = self.network.start()
         self.addCleanup(self.network.stop)
         self.get.return_value.status_code = 200
+        self.get.return_value.headers = {}
         self.get.return_value.content = self.profile.encode()
         self.summary = Path("summary").absolute()
-        env = mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary)})
+        env = mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary), "SCHOLAR_SERPAPI_KEY": ""})
         env.start()
         self.addCleanup(env.stop)
 
@@ -125,6 +126,65 @@ class CitationUpdaterTests(unittest.TestCase):
                 if status:
                     self.assertIn(f"failed with exit code {status}", summary.read_text())
 
+    def test_scholar_only_workflow_forces_fetch_and_rejects_fallback(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/update-citations.yml").read_text())
+        steps = workflow["jobs"]["update-citations"]["steps"]
+        refresh_step = next(s for s in steps if s.get("id") == "run_citation_update")
+        self.assertEqual([s["name"] for s in steps if "SCHOLAR_SERPAPI_KEY" in s.get("env", {})],
+                         [refresh_step["name"]])
+        command = Path("timeout")
+        command.write_text(
+            "#!/bin/bash\n"
+            '[[ "$*" == "90 python -u bin/update_scholar_citations.py --force" ]] || exit 99\n'
+            'exit 1\n'
+        )
+        command.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", refresh_step["run"]],
+            env={**os.environ, "PATH": str(Path.cwd()) + os.pathsep + os.environ["PATH"],
+                 "REQUIRE_SCHOLAR": "true", "FORCE_UPDATE": "false"},
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No counts published", self.summary.read_text())
+
+    @mock.patch.dict(os.environ, {"SCHOLAR_SERPAPI_KEY": "test-only-key"})
+    def test_api_uses_configured_author_and_validates_profile(self):
+        self.refresh(fallback=True)
+        self.get.assert_called_once()
+        call = self.get.call_args
+        self.assertEqual(call.args[0], "https://serpapi.com/search")
+        self.assertEqual(call.kwargs["params"], {
+            "author_id": "profile", "engine": "google_scholar_author",
+            "output": "html", "hl": "en", "num": 100, "api_key": "test-only-key",
+        })
+        self.assertFalse(call.kwargs["allow_redirects"])
+        self.assertEqual(yaml.safe_load(self.snapshot.read_text())["papers"]["profile:abc"]["citations"], 1234)
+        self.assertNotIn("test-only-key", self.summary.read_text() + self.snapshot.read_text())
+        self.assertFalse(self.crossref.exists())
+
+    @mock.patch.dict(os.environ, {"SCHOLAR_SERPAPI_KEY": "test-only-key"})
+    def test_api_failure_redacts_key_and_preserves_data(self):
+        self.get.side_effect = requests.Timeout("https://serpapi.com/search?api_key=test-only-key")
+        with mock.patch.object(sys, "argv", ["updater", "--force"]):
+            self.assertEqual(self.updater["main"](), 1)
+        self.assertNotIn("test-only-key", self.summary.read_text())
+        self.assertEqual(self.before, self.snapshot.read_bytes())
+        self.assertFalse(self.crossref.exists())
+
+    @mock.patch.dict(os.environ, {"SCHOLAR_SERPAPI_KEY": "test-only-key"})
+    def test_api_fails_closed_on_wrong_profile_and_invalid_body(self):
+        for status, content in (
+            (401, self.profile), (302, self.profile), (429, self.profile),
+            (200, self.profile.replace("profile%", "other%")), (200, '{"error": "request failed"}'),
+        ):
+            with self.subTest(status=status, content=content):
+                self.get.return_value.status_code = status
+                self.get.return_value.content = content.encode()
+                with self.assertRaises(ValueError):
+                    self.refresh()
+                self.assertEqual(self.snapshot.read_bytes(), self.before)
+
     def test_one_request_cache_force_and_zero(self):
         self.refresh()
         self.get.assert_called_once()
@@ -175,7 +235,7 @@ class CitationUpdaterTests(unittest.TestCase):
             with self.subTest(status=status):
                 api = mock.Mock()
                 api.json.return_value = {"message": {"items": [{"DOI": "10.1000/ABC", "is-referenced-by-count": 0}]}}
-                self.get.side_effect = [mock.Mock(status_code=status), api]
+                self.get.side_effect = [mock.Mock(status_code=status, headers={}), api]
                 self.refresh(fallback=True)
                 self.assertIn(f"HTTP {status}", self.summary.read_text())
                 self.assertEqual(self.before, self.snapshot.read_bytes())

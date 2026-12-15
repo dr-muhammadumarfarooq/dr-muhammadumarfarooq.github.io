@@ -13,6 +13,10 @@ on:
       - ".github/workflows/update-citations.yml"
   workflow_dispatch:
     inputs:
+      require_scholar:
+        description: "Check Google Scholar now. Fail if unavailable and skip Crossref."
+        type: boolean
+        default: false
       force:
         description: "Fetch even if checked today and request a fresh deployment"
         type: boolean
@@ -46,10 +50,16 @@ jobs:
         id: run_citation_update
         shell: bash
         env:
+          SCHOLAR_SERPAPI_KEY: ${{ secrets.SCHOLAR_SERPAPI_KEY }}
+          REQUIRE_SCHOLAR: ${{ inputs.require_scholar || false }}
           FORCE_UPDATE: ${{ inputs.force || github.event_name == 'push' }}
         run: |
-          args=(--crossref-fallback)
-          if [[ "$FORCE_UPDATE" == true ]]; then args+=(--force); fi
+          if [[ "$REQUIRE_SCHOLAR" == true ]]; then
+            args=(--force)
+          else
+            args=(--crossref-fallback)
+            if [[ "$FORCE_UPDATE" == true ]]; then args+=(--force); fi
+          fi
           status=0
           timeout 90 python -u bin/update_scholar_citations.py "${args[@]}" || status=$?
           if (( status != 0 )); then

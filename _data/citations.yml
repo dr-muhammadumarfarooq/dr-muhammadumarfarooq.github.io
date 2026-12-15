@@ -1,5 +1,5 @@
 metadata:
-  last_updated: '2026-11-09'
+  last_updated: '2026-12-14'
 papers:
   tLdOQQgAAAAJ:2osOgNQ5qMEC:
     citations: 8
@@ -22,7 +22,7 @@ papers:
     title: 'AIMPOD: an explainable artificial intelligence engine for agentic digital manufacturing'
     year: '2026'
   tLdOQQgAAAAJ:UeHWp8X0CEIC:
-    citations: 190
+    citations: 189
     title: 'Supply chain operations management in pandemics: A state-of-the-art review inspired by COVID-19'
     year: '2021'
   tLdOQQgAAAAJ:UebtZRa9Y70C:
@@ -30,19 +30,23 @@ papers:
     title: 'Learning When to Transfer: Reinforcement Learning for Carbon-Footprint Modeling in New Manufacturing Domains'
     year: '2026'
   tLdOQQgAAAAJ:W7OEmFMy1HYC:
-    citations: 8
+    citations: 10
     title: Enhancing two dimensional irregular pattern packing using a modified genetic algorithm and image processing
     year: '2025'
   tLdOQQgAAAAJ:YsMSGLbcyi4C:
-    citations: 53
+    citations: 54
     title: Performance evaluation of surfactant mixed dielectric and process optimization for electrical discharge machining of titanium alloy Ti6Al4V
     year: '2023'
   tLdOQQgAAAAJ:d1gkVwhDpl0C:
-    citations: 44
+    citations: 45
     title: 'COVID-19 challenges: can industry 4.0 technologies help with business continuity?'
     year: '2021'
+  tLdOQQgAAAAJ:hqOjcs7Dif8C:
+    citations: 0
+    title: Design-Grade Explainable AI as a Prerequisite for Generative Engineering Design in Manufacturing
+    year: '2026'
   tLdOQQgAAAAJ:qjMakFHDy7sC:
-    citations: 17
+    citations: 24
     title: Data-driven sustainability assessment of advanced manufacturing processes
     year: '2026'
   tLdOQQgAAAAJ:u-x6o8ySG0sC:
@@ -50,11 +54,11 @@ papers:
     title: 'Tribological characterization of a ball bearing subjected to an electric field: electric drivetrain tribology'
     year: '2023'
   tLdOQQgAAAAJ:u5HHmVD_uO8C:
-    citations: 47
+    citations: 48
     title: Sustainable machining of additive manufactured SS-316L underpinning low carbon manufacturing goal
     year: '2023'
   tLdOQQgAAAAJ:ufrVoPGSRksC:
-    citations: 3
+    citations: 4
     title: 'Accelerating life cycle inventory development through correlation-aware multi-fidelity transfer learning: Case studies in cradle-to-gate manufacturing energy modeling'
     year: '2026'
   tLdOQQgAAAAJ:zYLM7Y9cAGgC:
